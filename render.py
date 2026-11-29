@@ -28,12 +28,12 @@ GEOJSON = os.path.join(os.path.dirname(HERE), "world-countries.geo.json")
 
 # --- page -----------------------------------------------------------------
 W, H = 1024, 1024
-M = 24                      # outer margin
+MARGIN = 24
 PAPER = (250, 247, 240)
 INK = (17, 17, 17)
 MUTED = (90, 86, 78)
 RULE = (60, 58, 52)
-LIGHT_LINE = (205, 200, 188)
+HAIRLINE = (205, 200, 188)
 RED = (169, 18, 18)
 DARKRED = (140, 12, 12)
 
@@ -60,7 +60,7 @@ REGION_COLORS = {
 }
 
 # --- type -----------------------------------------------------------------
-_FACE_FILES = {
+_FONT_PATHS = {
     "serif_b": [
         "/usr/share/fonts/truetype/noto/NotoSerif-Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
@@ -83,67 +83,68 @@ _FACE_FILES = {
     ],
 }
 
-_cache = {}
+_FONT_CACHE = {}
 
 
-def _first_existing(paths):
+def _find_font(paths):
+    """First path in the list that exists on disk."""
     for p in paths:
         if os.path.exists(p):
             return p
     raise FileNotFoundError("no usable font in %r" % (paths,))
 
 
-def face(name, size):
+def typeface(name, size):
     """A cached truetype face at a size."""
     key = (name, size)
-    if key not in _cache:
-        _cache[key] = ImageFont.truetype(_first_existing(_FACE_FILES[name]), size)
-    return _cache[key]
+    if key not in _FONT_CACHE:
+        path = _find_font(_FONT_PATHS[name])
+        _FONT_CACHE[key] = ImageFont.truetype(path, size)
+    return _FONT_CACHE[key]
 
 
-def text_w(f, s):
-    return f.getlength(s)
+def measure_text(font, text):
+    return font.getlength(text)
 
 
-def put(d, xy, s, f, color=INK, anchor="la"):
-    d.text(xy, s, font=f, fill=color, anchor=anchor)
+def draw_text(draw, xy, text, font, color=INK, anchor="la"):
+    draw.text(xy, text, font=font, fill=color, anchor=anchor)
 
 
-def shrink(s, f, max_w):
-    """Cut s down with an ellipsis until it fits max_w."""
-    if text_w(f, s) <= max_w:
-        return s
-    ell = "\u2026"
-    while s and text_w(f, s + ell) > max_w:
-        s = s[:-1]
-    return s + ell
+def fit_text(text, font, max_w):
+    """Trim text with an ellipsis until it fits max_w."""
+    if measure_text(font, text) <= max_w:
+        return text
+    ellipsis = "\u2026"
+    while text and measure_text(font, text + ellipsis) > max_w:
+        text = text[:-1]
+    return text + ellipsis
 
 
-def flow(s, f, max_w):
+def wrap_text(text, font, max_w):
     """Greedy word wrap; returns the lines."""
-    words = s.split()
-    lines, cur = [], ""
-    for w in words:
-        trial = (cur + " " + w).strip()
-        if text_w(f, trial) <= max_w or not cur:
-            cur = trial
+    lines, current = [], ""
+    for word in text.split():
+        trial = (current + " " + word).strip()
+        if measure_text(font, trial) <= max_w or not current:
+            current = trial
         else:
-            lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
     return lines
 
 
-def chip(d, x, y, tag):
+def tag_chip(draw, x, y, tag):
     """Small coloured certainty chip; returns its width."""
-    f = face("sans_b", 8)
+    font = typeface("sans_b", 8)
     pad = 4
-    w = int(text_w(f, tag)) + pad * 2
-    d.rounded_rectangle([x, y, x + w, y + 12], radius=2,
-                        fill=TAG_COLORS[tag])
-    d.text((x + pad, y + 1), tag, font=f, fill=(255, 255, 255))
-    return w
+    width = int(measure_text(font, tag)) + pad * 2
+    draw.rounded_rectangle([x, y, x + width, y + 12], radius=2,
+                           fill=TAG_COLORS[tag])
+    draw.text((x + pad, y + 1), tag, font=font, fill=(255, 255, 255))
+    return width
 
 # --- stories ---------------------------------------------------------------
 # Every story happened or was first reported on Saturday 28 November 2026
@@ -385,15 +386,15 @@ def glyph(d, x, y, n, color):
     d.rounded_rectangle([x, y, x + s, y + s], radius=5, fill=(238, 234, 224))
     d.rounded_rectangle([x, y, x + s, y + s], radius=5, outline=color, width=2)
     c = color
-    if n == 4:  # drone over a target
-        d.rectangle([x + 12, y + 14, x + 22, y + 21], fill=c)
-        for rx, ry in ((x + 6, y + 8), (x + 24, y + 8), (x + 6, y + 24),
-                       (x + 24, y + 24)):
-            d.ellipse([rx - 4, ry - 2, rx + 4, ry + 2], fill=c)
-        d.line([(x + 12, y + 17), (x + 6, y + 10)], fill=c, width=2)
-        d.line([(x + 22, y + 17), (x + 24, y + 10)], fill=c, width=2)
-        d.line([(x + 14, y + 21), (x + 10, y + 28)], fill=c, width=2)
-        d.line([(x + 20, y + 21), (x + 24, y + 28)], fill=c, width=2)
+    if n == 4:  # flame burst (energy strike)
+        cx, cy = x + 17, y + 18
+        pts = []
+        for i in range(12):
+            ang = math.radians(i * 30 - 90)
+            rr = 11 if i % 2 == 0 else 5
+            pts.append((cx + rr * math.cos(ang), cy + rr * math.sin(ang)))
+        d.polygon(pts, fill=(240, 140, 40))
+        d.ellipse([cx - 4, cy - 4, cx + 4, cy + 4], fill=(255, 255, 255))
     elif n == 5:  # ballot box
         d.rectangle([x + 7, y + 15, x + 27, y + 29], fill=c)
         d.rectangle([x + 5, y + 11, x + 29, y + 15], fill=(60, 60, 60))
@@ -402,17 +403,23 @@ def glyph(d, x, y, n, color):
                     outline=(60, 60, 60), width=1)
         d.line([(x + 14, y + 9), (x + 16, y + 10), (x + 20, y + 6)],
                fill=RED, width=2)
-    elif n == 6:  # gavel
-        d.line([(x + 8, y + 26), (x + 26, y + 8)], fill=(90, 60, 35), width=3)
-        d.rectangle([x + 6, y + 6, x + 16, y + 12], fill=c)
-        d.rectangle([x + 20, y + 20, x + 28, y + 25], fill=c)
-    elif n == 7:  # falling-then-rising bars (GDP)
-        for i, bh in enumerate((16, 10, 18)):
-            bx = x + 7 + i * 8
-            d.rectangle([bx, y + 28 - bh, bx + 5, y + 28], fill=c)
-        d.line([(x + 6, y + 10), (x + 28, y + 6)], fill=RED, width=2)
-        d.polygon([(x + 28, y + 6), (x + 23, y + 6), (x + 28, y + 11)],
-                  fill=RED)
+    elif n == 6:  # scales of justice
+        d.line([(x + 17, y + 6), (x + 17, y + 26)], fill=c, width=2)
+        d.line([(x + 7, y + 10), (x + 27, y + 10)], fill=c, width=2)
+        d.ellipse([x + 14, y + 4, x + 20, y + 8], fill=c)
+        for px in (x + 7, x + 27):
+            d.line([(px, y + 10), (px, y + 15)], fill=c, width=1)
+            d.polygon([(px - 5, y + 15), (px + 5, y + 15), (px, y + 21)],
+                      fill=c)
+        d.rectangle([x + 10, y + 26, x + 24, y + 29], fill=c)
+    elif n == 7:  # magnifier over a chart
+        d.line([(x + 7, y + 26), (x + 7, y + 12)], fill=c, width=2)
+        d.line([(x + 7, y + 26), (x + 26, y + 26)], fill=c, width=2)
+        for i, bh in enumerate((6, 10, 8)):
+            bx = x + 10 + i * 5
+            d.rectangle([bx, y + 24 - bh, bx + 3, y + 24], fill=c)
+        d.ellipse([x + 20, y + 6, x + 30, y + 16], outline=RED, width=2)
+        d.line([(x + 28, y + 14), (x + 32, y + 18)], fill=RED, width=2)
     elif n == 8:  # transport plane
         d.polygon([(x + 4, y + 17), (x + 26, y + 13), (x + 30, y + 16),
                    (x + 26, y + 19), (x + 4, y + 20)], fill=c)
@@ -442,7 +449,7 @@ def glyph(d, x, y, n, color):
         d.rectangle([x + 6, y + 26, x + 28, y + 29], fill=c)
         d.polygon([(x + 24, y + 6), (x + 30, y + 14), (x + 18, y + 14)],
                   fill=(240, 200, 60))
-        d.text((x + 24, y + 8), "!", font=face("sans_b", 8), fill=INK,
+        d.text((x + 24, y + 8), "!", font=typeface("sans_b", 8), fill=INK,
                anchor="mm")
     elif n == 12:  # rising arrow chart
         d.line([(x + 6, y + 26), (x + 6, y + 8)], fill=c, width=2)
@@ -471,7 +478,7 @@ def glyph(d, x, y, n, color):
 # --- world map ------------------------------------------------------------
 # Dotted land map from public-domain Natural Earth country outlines.
 
-def land_mask(mw, mh, lat_top=84.0, lat_bot=-60.0):
+def build_land_mask(mw, mh, lat_top=84.0, lat_bot=-60.0):
     """Raster land mask plus the lon/lat -> pixel projector."""
     with open(GEOJSON) as f:
         gj = json.load(f)
@@ -485,29 +492,27 @@ def land_mask(mw, mh, lat_top=84.0, lat_bot=-60.0):
     md = ImageDraw.Draw(mask)
     for feat in gj["features"]:
         geom = feat["geometry"]
+        rings = []
         if geom["type"] == "Polygon":
-            polys = [geom["coordinates"]]
+            rings = geom["coordinates"]
         elif geom["type"] == "MultiPolygon":
-            polys = geom["coordinates"]
-        else:
-            continue
-        for poly in polys:
-            for ring in poly:
-                pts = [project(lon, lat) for lon, lat in ring]
-                if len(pts) >= 3:
-                    md.polygon(pts, fill=255)
+            rings = [r for poly in geom["coordinates"] for r in poly]
+        for ring in rings:
+            pts = [project(lon, lat) for lon, lat in ring]
+            if len(pts) >= 3:
+                md.polygon(pts, fill=255)
     return mask, project
 
 
-def draw_map(d, x, y, w, h):
-    mask, project = land_mask(w, h)
+def paint_map(d, x, y, w, h):
+    mask, project = build_land_mask(w, h)
     dot = (88, 108, 128)
     step = 6
-    for gy in range(3, h, step):
-        for gx in range(3, w, step):
-            if mask.getpixel((gx, gy)):
-                d.ellipse([x + gx - 1.5, y + gy - 1.5, x + gx + 1.5,
-                           y + gy + 1.5], fill=dot)
+    grid = [(gx, gy) for gy in range(3, h, step) for gx in range(3, w, step)
+            if mask.getpixel((gx, gy))]
+    for gx, gy in grid:
+        d.ellipse([x + gx - 1.5, y + gy - 1.5, x + gx + 1.5, y + gy + 1.5],
+                  fill=dot)
     # numbered pins (story numbers 1-14); nudges keep close pins apart
     nudges = {3: (-10, -8), 4: (12, 8), 7: (-16, 12), 10: (-8, -10)}
     for n, (lon, lat) in PINS.items():
@@ -518,198 +523,209 @@ def draw_map(d, x, y, w, h):
             d.line([(x + px, y + py), (cx, cy)], fill=RED, width=1)
         d.ellipse([cx - 8, cy - 8, cx + 8, cy + 8], fill=RED,
                   outline=(255, 255, 255), width=1)
-        d.text((cx, cy), str(n), font=face("sans_b", 9),
+        d.text((cx, cy), str(n), font=typeface("sans_b", 9),
                fill=(255, 255, 255), anchor="mm")
 
 
 # --- layout ----------------------------------------------------------------
 # Sections stack top to bottom in this order.
 
-def _topbar(d):
+def section_rule(d, y):
+    d.line([(MARGIN, y), (W - MARGIN, y)], fill=RULE, width=1)
+
+
+def draw_topbar(d):
     d.rectangle([0, 0, W, 30], fill=(12, 12, 12))
-    put(d, (M, 8), "THE WORLD ON SATURDAY", face("sans_b", 13),
-        (255, 255, 255))
-    put(d, (W - M, 9), "40 STORIES  \u00b7  11 REGIONS", face("sans_b", 11),
-        (255, 255, 255), anchor="ra")
+    white = (255, 255, 255)
+    draw_text(d, (MARGIN, 8), "THE WORLD ON SATURDAY", typeface("sans_b", 13),
+              white)
+    draw_text(d, (W - MARGIN, 9), "40 STORIES  \u00b7  11 REGIONS",
+              typeface("sans_b", 11), white, anchor="ra")
 
 
-def _masthead(d):
-    put(d, (M, 38), "Saturday 28 November 2026", face("serif_b", 33))
-    put(d, (W - M, 44), "THE WORLD IN A DAY", face("sans_b", 12), RED,
-        anchor="ra")
-    put(d, (W - M, 62), "Wires read to 23:59 UTC", face("sans", 10), MUTED,
-        anchor="ra")
-    put(d, (M, 76),
-        "Taiwan votes and backs nuclear power \u2014 and Myanmar jets bomb a wedding.",
-        face("serif_i", 13), DARKRED)
+def draw_masthead(d):
+    draw_text(d, (MARGIN, 38), "Saturday 28 November 2026",
+              typeface("serif_b", 33))
+    draw_text(d, (W - MARGIN, 44), "THE WORLD IN A DAY", typeface("sans_b", 12),
+              RED, anchor="ra")
+    draw_text(d, (W - MARGIN, 62), "Wires read to 23:59 UTC",
+              typeface("sans", 10), MUTED, anchor="ra")
+    draw_text(d, (MARGIN, 76),
+              "Taiwan votes and backs nuclear power \u2014 and Myanmar jets bomb a wedding.",
+              typeface("serif_i", 13), DARKRED)
 
 
-def _numbers(d):
-    put(d, (M, 98), "THE DAY IN NUMBERS", face("sans_b", 10), MUTED)
-    y = 112
-    box_w = (W - 2 * M - 5 * 6) // 6
+def draw_numbers(d):
+    draw_text(d, (MARGIN, 98), "THE DAY IN NUMBERS", typeface("sans_b", 10),
+              MUTED)
+    top = 112
+    gap = 6
+    box_w = (W - 2 * MARGIN - 5 * gap) // 6
     for i, (num, label) in enumerate(STATS):
-        bx = M + i * (box_w + 6)
-        d.rectangle([bx, y, bx + box_w, y + 44], fill=(255, 255, 255),
-                    outline=LIGHT_LINE, width=1)
-        put(d, (bx + box_w // 2, y + 3), num, face("serif_b", 19),
-            anchor="ma")
+        bx = MARGIN + i * (box_w + gap)
+        d.rectangle([bx, top, bx + box_w, top + 44], fill=(255, 255, 255),
+                    outline=HAIRLINE, width=1)
+        cx = bx + box_w // 2
+        draw_text(d, (cx, top + 3), num, typeface("serif_b", 19), anchor="ma")
         for j, ln in enumerate(label.split("\n")):
-            put(d, (bx + box_w // 2, y + 25 + j * 9), ln, face("sans", 8),
-                MUTED, anchor="ma")
+            draw_text(d, (cx, top + 25 + j * 9), ln, typeface("sans", 8),
+                      MUTED, anchor="ma")
 
 
-def _regions(d):
+def draw_regions(d):
     y = 168
+    chosen = None
     for size in (9, 8):
-        f = face("sans_b", size)
-        total = 0
-        for name, count in REGION_COUNTS:
-            total += 7 + 4 + int(text_w(f, "%s %d" % (name, count))) + 10
-        if total <= W - 2 * M:
+        font = typeface("sans_b", size)
+        total = sum(11 + int(measure_text(font, "%s %d" % (name, count))) + 10
+                    for name, count in REGION_COUNTS)
+        if total <= W - 2 * MARGIN:
+            chosen = font
             break
-    x = M
+    x = MARGIN
     for name, count in REGION_COUNTS:
         col = REGION_COLORS[name]
         d.ellipse([x, y + 2, x + 7, y + 9], fill=col)
-        put(d, (x + 11, y), "%s %d" % (name, count), f)
-        x += 11 + int(text_w(f, "%s %d" % (name, count))) + 10
-    d.line([(M, 186), (W - M, 186)], fill=RULE, width=1)
+        label = "%s %d" % (name, count)
+        draw_text(d, (x + 11, y), label, chosen)
+        x += 11 + int(measure_text(chosen, label)) + 10
+    section_rule(d, 186)
 
 
-def _heroes(d):
+def draw_heroes(d):
     y = 192
-    panel_w = (W - 2 * M - 2 * 12) // 3
+    panel_w = (W - 2 * MARGIN - 2 * 12) // 3
     for i, st in enumerate(HEROES):
-        px = M + i * (panel_w + 12)
+        px = MARGIN + i * (panel_w + 12)
         ART[st["n"]](d, px, y, panel_w, 96)
-        hy = y + 100
-        lines = flow(st["headline"], face("serif_b", 15), panel_w)
-        for j, ln in enumerate(lines[:2]):
-            put(d, (px, hy + j * 18), ln, face("serif_b", 15))
-        sy = hy + 36
-        slines = flow(st["summary"], face("sans", 10), panel_w)
-        for j, ln in enumerate(slines[:2]):
-            put(d, (px, sy + j * 12), ln, face("sans", 10))
-        my = y + 100 + 36 + 24 + 2
-        tw = chip(d, px, my, st["tag"])
-        put(d, (px + tw + 6, my + 1), st["source"], face("sans", 9), MUTED)
+        head_y = y + 100
+        for j, ln in enumerate(
+                wrap_text(st["headline"], typeface("serif_b", 15), panel_w)[:2]):
+            draw_text(d, (px, head_y + j * 18), ln, typeface("serif_b", 15))
+        sum_y = head_y + 36
+        for j, ln in enumerate(
+                wrap_text(st["summary"], typeface("sans", 10), panel_w)[:2]):
+            draw_text(d, (px, sum_y + j * 12), ln, typeface("sans", 10))
+        tag_y = y + 100 + 36 + 24 + 2
+        chip_w = tag_chip(d, px, tag_y, st["tag"])
+        draw_text(d, (px + chip_w + 6, tag_y + 1), st["source"],
+                  typeface("sans", 9), MUTED)
         # story number badge on the illustration
         d.ellipse([px + 4, y + 4, px + 22, y + 22], fill=RED,
                   outline=(255, 255, 255), width=1)
-        put(d, (px + 13, y + 13), str(st["n"]), face("sans_b", 11),
-            (255, 255, 255), anchor="mm")
-    d.line([(M, 372), (W - M, 372)], fill=RULE, width=1)
+        draw_text(d, (px + 13, y + 13), str(st["n"]), typeface("sans_b", 11),
+                  (255, 255, 255), anchor="mm")
+    section_rule(d, 372)
 
 
-def _secondaries(d):
+def draw_secondaries(d):
     y0 = 378
     row_h = 37
-    col_w = (W - 2 * M - 12) // 2
+    col_w = (W - 2 * MARGIN - 12) // 2
     for idx, st in enumerate(SECONDARY):
         col = idx % 2
         row = idx // 2
-        cx = M + col * (col_w + 12)
+        cx = MARGIN + col * (col_w + 12)
         cy = y0 + row * row_h
         glyph(d, cx, cy + 1, st["n"], REGION_COLORS[st["region"]])
         tx = cx + 42
         num_s = "%d \u00b7 " % st["n"]
-        nw = int(text_w(face("sans_b", 12), num_s))
-        put(d, (tx, cy + 1), num_s, face("sans_b", 12),
-            REGION_COLORS[st["region"]])
-        tag_w = int(text_w(face("sans_b", 8), st["tag"])) + 8
+        num_font = typeface("sans_b", 12)
+        nw = int(measure_text(num_font, num_s))
+        draw_text(d, (tx, cy + 1), num_s, num_font, REGION_COLORS[st["region"]])
+        tag_w = int(measure_text(typeface("sans_b", 8), st["tag"])) + 8
         head_w = col_w - 42 - nw - tag_w - 8
-        head = shrink(st["headline"], face("sans_b", 12), head_w)
-        put(d, (tx + nw, cy + 1), head, face("sans_b", 12))
-        chip(d, cx + col_w - tag_w, cy + 1, st["tag"])
-        summ = shrink(st["summary"], face("sans", 10), col_w - 42)
-        put(d, (tx, cy + 14), summ, face("sans", 10))
-        put(d, (tx, cy + 26), st["source"], face("sans", 9), MUTED)
-    d.line([(M, 602), (W - M, 602)], fill=RULE, width=1)
+        head = fit_text(st["headline"], typeface("sans_b", 12), head_w)
+        draw_text(d, (tx + nw, cy + 1), head, typeface("sans_b", 12))
+        tag_chip(d, cx + col_w - tag_w, cy + 1, st["tag"])
+        summ = fit_text(st["summary"], typeface("sans", 10), col_w - 42)
+        draw_text(d, (tx, cy + 14), summ, typeface("sans", 10))
+        draw_text(d, (tx, cy + 26), st["source"], typeface("sans", 9), MUTED)
+    section_rule(d, 602)
 
 
-def _map_section(d):
+def draw_map_panel(d):
     y = 608
-    put(d, (M, y), "WHERE IT HAPPENED", face("sans_b", 12))
-    put(d, (M + 150, y + 1), "\u2014 pins match the story numbers above",
-        face("sans", 10), MUTED)
-    map_x, map_y, map_w, map_h = M, y + 20, 470, 140
-    draw_map(d, map_x, map_y, map_w, map_h)
+    draw_text(d, (MARGIN, y), "WHERE IT HAPPENED", typeface("sans_b", 12))
+    draw_text(d, (MARGIN + 150, y + 1), "\u2014 pins match the story numbers above",
+              typeface("sans", 10), MUTED)
+    map_x, map_y, map_w, map_h = MARGIN, y + 20, 470, 140
+    paint_map(d, map_x, map_y, map_w, map_h)
     # pin key in two columns to the right of the map
     for col_i, col_x in enumerate((510, 752)):
         for j in range(7):
             n = col_i * 7 + j + 1
             ky = map_y + j * 12
             d.ellipse([col_x, ky, col_x + 12, ky + 12], fill=RED)
-            put(d, (col_x + 6, ky + 6), str(n), face("sans_b", 8),
-                (255, 255, 255), anchor="mm")
-            key = shrink(PIN_KEY[n], face("sans", 9), 224)
-            put(d, (col_x + 17, ky + 1), key, face("sans", 9))
-    d.line([(M, 774), (W - M, 774)], fill=RULE, width=1)
+            draw_text(d, (col_x + 6, ky + 6), str(n), typeface("sans_b", 8),
+                      (255, 255, 255), anchor="mm")
+            key = fit_text(PIN_KEY[n], typeface("sans", 9), 224)
+            draw_text(d, (col_x + 17, ky + 1), key, typeface("sans", 9))
+    section_rule(d, 774)
 
 
-def _also_on(d):
+def draw_also_on(d):
     y = 780
-    put(d, (M, y), "ALSO ON SATURDAY 28 NOVEMBER \u2014 26 MORE STORIES",
-        face("sans_b", 12))
+    draw_text(d, (MARGIN, y), "ALSO ON SATURDAY 28 NOVEMBER \u2014 26 MORE STORIES",
+              typeface("sans_b", 12))
     y = 798
-    col_w2 = (W - 2 * M - 16) // 2
+    col_w2 = (W - 2 * MARGIN - 16) // 2
     for idx, (n, head, src) in enumerate(ALSO_ON):
         col = idx % 2
         row = idx // 2
-        cx = M + col * (col_w2 + 16)
+        cx = MARGIN + col * (col_w2 + 16)
         cy = y + row * 12
         num_s = "%d " % n
-        put(d, (cx, cy), num_s, face("sans_b", 10), RED)
-        nx = cx + int(text_w(face("sans_b", 10), num_s)) + 2
+        draw_text(d, (cx, cy), num_s, typeface("sans_b", 10), RED)
+        nx = cx + int(measure_text(typeface("sans_b", 10), num_s)) + 2
         src_s = " \u2014 " + src
-        src_w = int(text_w(face("sans", 9), src_s))
-        head = shrink(head, face("sans", 10), col_w2 - (nx - cx) - src_w)
-        put(d, (nx, cy), head, face("sans", 10))
-        put(d, (nx + int(text_w(face("sans", 10), head)), cy + 1),
-            src_s, face("sans", 9), MUTED)
+        src_w = int(measure_text(typeface("sans", 9), src_s))
+        head = fit_text(head, typeface("sans", 10), col_w2 - (nx - cx) - src_w)
+        draw_text(d, (nx, cy), head, typeface("sans", 10))
+        draw_text(d, (nx + int(measure_text(typeface("sans", 10), head)), cy + 1),
+                  src_s, typeface("sans", 9), MUTED)
 
 
-def _timeline(d):
+def draw_timeline(d):
     y = 960
     tl = "THE DAY IN UTC \u2014 " + "  \u00b7  ".join(
         "%s %s" % (t, label) for t, label in TIMELINE)
-    put(d, (M, y), tl, face("sans_b", 9))
+    draw_text(d, (MARGIN, y), tl, typeface("sans_b", 9))
 
 
-def _date_check(d):
+def draw_date_check(d):
     y = 974
     dc_head = "DATE CHECK \u2014 NOT 28 NOVEMBER, SO NOT HERE: "
     items = "  \u00b7  ".join(DATE_CHECK)
-    lines = flow(dc_head + items, face("sans", 9), W - 2 * M)
+    lines = wrap_text(dc_head + items, typeface("sans", 9), W - 2 * MARGIN)
     for j, ln in enumerate(lines[:2]):
-        put(d, (M, y + j * 11), ln, face("sans", 9), DARKRED)
+        draw_text(d, (MARGIN, y + j * 11), ln, typeface("sans", 9), DARKRED)
 
 
-def _footer(d):
+def draw_footer(d):
     y = 1000
-    put(d, (M, y),
-        "Sources: Reuters \u00b7 AP \u00b7 AFP \u00b7 BBC \u00b7 Al Jazeera \u00b7 Dawn \u00b7 CNA \u00b7 SCMP \u00b7 WSJ \u00b7 Xinhua \u00b7 Japan Times \u00b7 Business Standard \u00b7 NDTV Profit \u00b7 France 24 \u00b7 Khaleej Times \u00b7 Sudan Tribune \u00b7 MercoPress \u00b7 Wccftech \u00b7 TweakTown \u00b7 USA Today \u00b7 The Independent \u00b7 Canadian Press \u00b7 Moneycontrol.",
-        face("sans", 7), MUTED)
-    put(d, (M, y + 11),
-        "Every story above happened or was first reported on Saturday 28 November 2026.",
-        face("sans_i", 9), MUTED)
+    draw_text(d, (MARGIN, y),
+              "Sources: Reuters \u00b7 AP \u00b7 AFP \u00b7 BBC \u00b7 Al Jazeera \u00b7 Dawn \u00b7 CNA \u00b7 SCMP \u00b7 WSJ \u00b7 Xinhua \u00b7 Japan Times \u00b7 Business Standard \u00b7 NDTV Profit \u00b7 France 24 \u00b7 Khaleej Times \u00b7 Sudan Tribune \u00b7 MercoPress \u00b7 Wccftech \u00b7 TweakTown \u00b7 USA Today \u00b7 The Independent \u00b7 Canadian Press \u00b7 Moneycontrol.",
+              typeface("sans", 7), MUTED)
+    draw_text(d, (MARGIN, y + 11),
+              "Every story above happened or was first reported on Saturday 28 November 2026.",
+              typeface("sans_i", 9), MUTED)
 
 
 def build():
     img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img)
-    _topbar(d)
-    _masthead(d)
-    _numbers(d)
-    _regions(d)
-    _heroes(d)
-    _secondaries(d)
-    _map_section(d)
-    _also_on(d)
-    _timeline(d)
-    _date_check(d)
-    _footer(d)
+    draw_topbar(d)
+    draw_masthead(d)
+    draw_numbers(d)
+    draw_regions(d)
+    draw_heroes(d)
+    draw_secondaries(d)
+    draw_map_panel(d)
+    draw_also_on(d)
+    draw_timeline(d)
+    draw_date_check(d)
+    draw_footer(d)
     # outer border
     d.rectangle([1, 1, W - 2, H - 2], outline=INK, width=2)
     return img
